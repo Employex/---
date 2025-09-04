@@ -1,0 +1,217 @@
+import numpy as np
+
+def create_state(cost_matrix):
+    """
+    Създава речник за съхранение на състоянието на алгоритъма.
+    """
+    cost_matrix = np.asarray(cost_matrix).copy()
+
+    n, m = cost_matrix.shape
+    state = {
+        "C": cost_matrix,  # Копие на матрицата на разходите
+        "row_uncovered": np.ones(n, dtype=bool),  # Булев масив за непокрити редове
+        "col_uncovered": np.ones(m, dtype=bool),  # Булев масив за непокрити колони
+        "Z0_r": 0,  # Координати на последно намерената примена нула
+        "Z0_c": 0,
+        "path": np.zeros((n + m, 2), dtype=int),  # Пътят на примнати и звездни нули
+        "marked": np.zeros((n, m), dtype=int)  # 1 - звездна нула, 2 - примната нула
+    }
+    return state
+
+def clear_covers(state):
+    """
+    Изчиства покритите редове и колони.
+    """
+    state["row_uncovered"][:] = True
+    state["col_uncovered"][:] = True
+
+def print_state(state, step_name):
+    """
+    Отпечатва текущото състояние на матрицата, покритите редове и колони,
+    както и броя на покриващите линии.
+    """
+    print(f"\n{step_name}")
+    print("Матрицата на разходите:")
+    for row in state["C"]:
+        formatted_row = " ".join(f"{val:>5.0f}" for val in row)  # Подравняване вдясно с ширина 5
+        print(f"|| {formatted_row} ||")  # Граници за по-добър визуален ефект
+
+    covered_rows = np.where(state["row_uncovered"] == False)[0]
+    covered_cols = np.where(state["col_uncovered"] == False)[0]
+
+    print(f"Покрити редове: {covered_rows}")
+    print(f"Покрити колони: {covered_cols}")
+
+    horizontal_lines = len(covered_rows)
+    vertical_lines = len(covered_cols)
+    total_lines = horizontal_lines + vertical_lines
+
+    print(f"Хоризонтални линии: {horizontal_lines}")
+    print(f"Вертикални линии: {vertical_lines}")
+    print(f"Общо покриващи линии: {total_lines}")
+
+def step1(state):
+    """
+    Намалява матрицата, като изважда най-малката стойност от всеки ред.
+    След това маркира звездни нули (1).
+    """
+    state["C"] -= state["C"].min(axis=1)[:, np.newaxis]
+
+    for i, j in zip(*np.where(state["C"] == 0)):
+        if state["col_uncovered"][j] and state["row_uncovered"][i]:
+            state["marked"][i, j] = 1
+            state["col_uncovered"][j] = False
+            state["row_uncovered"][i] = False
+
+    clear_covers(state)
+    print_state(state, "Стъпка 1 (Редукция и маркиране на звездни нули)")
+    return step3
+
+def step3(state):
+    """
+    Покрива всички колони, в които има звездни нули.
+    """
+    marked = (state["marked"] == 1)
+    state["col_uncovered"][np.any(marked, axis=0)] = False
+
+    print_state(state, "Стъпка 3 (Покриване на колони със звездни нули)")
+
+    if marked.sum() < state["C"].shape[0]:
+        return step4
+
+def step4(state):
+    """
+    Намира първата непокрита нула и я маркира като примната (2).
+    Ако няма звездна 0 в същия ред, преминава към стъпка 5.
+    """
+    C = (state["C"] == 0).astype(int)
+    covered_C = C * state["row_uncovered"][:, np.newaxis]
+    covered_C *= np.asarray(state["col_uncovered"], dtype=int)
+
+    n, m = state["C"].shape
+    while True:
+        row, col = np.unravel_index(np.argmax(covered_C), (n, m))
+        if covered_C[row, col] == 0:
+            return step6
+        else:
+            state["marked"][row, col] = 2
+            star_col = np.argmax(state["marked"][row] == 1)
+            if state["marked"][row, star_col] != 1:
+                state["Z0_r"] = row
+                state["Z0_c"] = col
+                return step5
+            else:
+                col = star_col
+                state["row_uncovered"][row] = False
+                state["col_uncovered"][col] = True
+                covered_C[:, col] = C[:, col] * np.asarray(state["row_uncovered"], dtype=int)
+                covered_C[row] = 0
+
+def step5(state):
+    """
+    Изгражда път от примнати и звездни нули и разменя маркировките.
+    """
+    count = 0
+    path = state["path"]
+    path[count, 0] = state["Z0_r"]
+    path[count, 1] = state["Z0_c"]
+
+    while True:
+        row = np.argmax(state["marked"][:, path[count, 1]] == 1)
+        if state["marked"][row, path[count, 1]] != 1:
+            break
+
+        count += 1
+        path[count, 0] = row
+        path[count, 1] = path[count - 1, 1]
+
+        col = np.argmax(state["marked"][path[count, 0]] == 2)
+        if state["marked"][row, col] != 2:
+            col = -1
+
+        count += 1
+        path[count, 0] = path[count - 1, 0]
+        path[count, 1] = col
+
+    for i in range(count + 1):
+        if state["marked"][path[i, 0], path[i, 1]] == 1:
+            state["marked"][path[i, 0], path[i, 1]] = 0
+        else:
+            state["marked"][path[i, 0], path[i, 1]] = 1
+
+    clear_covers(state)
+    state["marked"][state["marked"] == 2] = 0
+
+    print_state(state, "Стъпка 5 (Размяна на примнати и звездни нули)")
+    return step3
+
+def step6(state):
+    """
+    Ако няма достатъчно покрити колони, коригира матрицата.
+    """
+    if np.any(state["row_uncovered"]) and np.any(state["col_uncovered"]):
+        minval = np.min(state["C"][state["row_uncovered"]], axis=0)
+        minval = np.min(minval[state["col_uncovered"]])
+        print("Минималният непокрит елемент е:", round(minval))
+        state["C"][~state["row_uncovered"]] += minval
+        state["C"][:, state["col_uncovered"]] -= minval
+
+    print_state(state, "Стъпка 6 (Корекция на матрицата)")
+    return step4
+
+def linear_sum_assignment(cost_matrix):
+    cost_matrix = np.asarray(cost_matrix)
+
+    if cost_matrix.shape[1] < cost_matrix.shape[0]:
+        cost_matrix = cost_matrix.T
+        transposed = True
+    else:
+        transposed = False
+
+    state = create_state(cost_matrix)
+
+    step = step1 if 0 not in cost_matrix.shape else None
+
+    while step is not None:
+        step = step(state)
+
+    marked = state["marked"].T if transposed else state["marked"]
+    return np.where(marked == 1)
+
+
+extr = 'max'
+n = 9
+if extr == 'min':
+    M = float('inf') #10**7
+else:
+    M = float('-inf')
+C = np.array([[145687.5, 6384, 41418, 42588, 85500, M, 60000, 16149, M],
+              [M, M, 9204, M, 171000, 346500, 40000, M, 9320],
+              [M, M, M, 10647, 42750, 86625, 90000, 24225, 20970],
+              [0,0,0,0,0,0,0,0,0],
+              [0,0,0,0,0,0,0,0,0],
+              [0,0,0,0,0,0,0,0,0],
+              [0,0,0,0,0,0,0,0,0],
+              [0,0,0,0,0,0,0,0,0],
+              [0,0,0,0,0,0,0,0,0]])
+
+C1 = C.copy()
+if extr == 'max':
+    C = -C
+matrix_row_ind, matrix_col_ind = linear_sum_assignment(C)
+matrix_solution = [[0 for i in range(len(matrix_col_ind))] for j in range(len(matrix_col_ind))]
+for i in range(len(matrix_col_ind)):
+    for j in range(len(matrix_col_ind)):
+        if j == matrix_col_ind[i]:
+            matrix_solution[i][j] = 1
+        else:
+            matrix_solution[i][j] = 0
+print('\n')
+print('Xopt = ')
+for row in matrix_solution:
+    print("||", " ".join(map(str, row)), "||")  # Конкатенация на елементите с интервали и добавяне на "||"
+print('\n')
+if extr == 'min':
+    print('Fmin =', round(C1[matrix_row_ind, matrix_col_ind].sum()))
+else:
+    print('Fmax =', round(C1[matrix_row_ind, matrix_col_ind].sum()))
